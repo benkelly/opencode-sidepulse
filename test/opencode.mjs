@@ -69,13 +69,30 @@ const flags = ["--standalone", "--auto"].filter((flag) => help.includes(flag))
 // A service left behind would outlive this test, so every call here stays private.
 const standalone = flags.filter((flag) => flag === "--standalone")
 
-const free = (opencode(["models", ...standalone]).stdout ?? "")
+const listStarted = Date.now()
+const listed = opencode(["models", ...standalone])
+const listSeconds = ((Date.now() - listStarted) / 1000).toFixed(1)
+const free = (listed.stdout ?? "")
   .split("\n")
   .map((line) => line.trim())
   .filter((line) => line.startsWith("opencode/"))
   .sort((a, b) => b.includes("big-pickle") - a.includes("big-pickle"))
-const models = process.env.OPENCODE_MODEL ? [process.env.OPENCODE_MODEL] : free.slice(0, 4)
-console.log(`OpenCode ${version}, flags ${flags.join(" ") || "none"}, models ${models.join(", ") || "none"}`)
+// If the list is empty, big-pickle may still answer, so try it anyway.
+const models = process.env.OPENCODE_MODEL
+  ? [process.env.OPENCODE_MODEL]
+  : free.length
+    ? free.slice(0, 4)
+    : ["opencode/big-pickle"]
+console.log(`OpenCode ${version}, flags ${flags.join(" ") || "none"}, models ${models.join(", ")}`)
+// An empty list says nothing about why, so show how `opencode models` ended.
+if (!free.length) {
+  const timedOut = listed.error?.code === "ETIMEDOUT"
+  const stderr = (listed.stderr ?? "").trim().split("\n").slice(-12).join("\n")
+  console.log(
+    `        opencode models listed no free model: exit ${listed.status}, signal ${listed.signal}, ` +
+      `${listSeconds}s, timed out ${timedOut}\n${stderr || "(no stderr)"}`,
+  )
+}
 
 let failures = 0
 function check(name, got, want) {
@@ -128,7 +145,7 @@ for (const candidate of models) {
 
 if (!model) {
   failures++
-  console.log(`FAILED  no free model finished a turn\n${finished?.output ?? "opencode models listed no free model"}`)
+  console.log(`FAILED  no free model finished a turn\n${finished.output}`)
 } else {
   check(`a real turn on ${model} reports working, then done`, finished.states, ["working", "done"])
   check("the turn is one session", finished.sessions.length, 1)
